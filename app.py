@@ -1,70 +1,51 @@
+"""Shows the churn score that the trained model gives to one customer."""
 import streamlit as st
-import pandas as pd
-import numpy as np
-import pickle
-from sklearn.ensemble import GradientBoostingClassifier
-from sklearn.preprocessing import StandardScaler
 
-st.set_page_config(page_title="Telecom Churn Intelligence AI", page_icon="📡", layout="wide")
+from churn import load_data, make_models, split
 
-st.title("📡 Telecom Customer Churn Intelligence & Risk Scoring Engine")
-st.markdown("### Production Enterprise Machine Learning & Retention Playbook Generator")
+st.set_page_config(page_title="Customer churn", layout="wide")
+st.title("Will this customer leave?")
+st.write("Change the details on the left. The score comes from the trained logistic regression model.")
 
-st.sidebar.header("Customer Account Profile")
 
-tenure = st.sidebar.slider("Tenure (Months)", 1, 72, 12)
-contract = st.sidebar.selectbox("Contract Type", ["Month-to-month", "One year", "Two year"])
-internet = st.sidebar.selectbox("Internet Service", ["Fiber optic", "DSL", "No"])
-monthly_charges = st.sidebar.slider("Monthly Charges ($ CAD)", 18.0, 120.0, 75.0)
-payment = st.sidebar.selectbox("Payment Method", ["Electronic check", "Mailed check", "Bank transfer (automatic)", "Credit card (automatic)"])
-tech_support = st.sidebar.selectbox("Tech Support Subscribed", ["No", "Yes", "No internet service"])
-paperless = st.sidebar.selectbox("Paperless Billing", ["Yes", "No"])
+@st.cache_resource
+def trained_model():
+    train_x, _, train_y, _ = split(load_data())
+    model = make_models(train_x)["Logistic regression"].fit(train_x, train_y)
+    # The other answers stay at the most common value in the data.
+    return model, train_x.mode().iloc[0]
 
-# Simple risk heuristic model for interactive UI demo
-risk_score = 0.15
-if contract == "Month-to-month": risk_score += 0.35
-if internet == "Fiber optic": risk_score += 0.20
-if payment == "Electronic check": risk_score += 0.15
-if tech_support == "No": risk_score += 0.10
-if tenure < 12: risk_score += 0.15
-if contract == "Two year": risk_score -= 0.30
-if tenure > 36: risk_score -= 0.15
 
-churn_prob = float(np.clip(risk_score, 0.03, 0.96))
+model, usual = trained_model()
+customer = usual.copy()
+side = st.sidebar
+customer["tenure"] = side.slider("Months as a customer", 0, 72, 12)
+customer["Contract"] = side.selectbox("Contract", ["Month-to-month", "One year", "Two year"])
+customer["InternetService"] = side.selectbox("Internet", ["Fiber optic", "DSL", "No"])
+customer["MonthlyCharges"] = side.slider("Monthly bill ($)", 18.0, 120.0, 75.0)
+customer["PaymentMethod"] = side.selectbox(
+    "Payment method",
+    ["Electronic check", "Mailed check", "Bank transfer (automatic)", "Credit card (automatic)"],
+)
+customer["PaperlessBilling"] = side.selectbox("Paperless billing", ["Yes", "No"])
+customer["TotalCharges"] = customer["tenure"] * customer["MonthlyCharges"]
 
-col1, col2, col3 = st.columns(3)
-
-with col1:
-    st.metric("Predicted Churn Probability", f"{churn_prob*100:.1f}%")
-
-with col2:
-    if churn_prob > 0.70:
-        st.error("Risk Tier: HIGH RISK (>70%)")
-    elif churn_prob > 0.35:
-        st.warning("Risk Tier: MEDIUM RISK (35-70%)")
-    else:
-        st.success("Risk Tier: LOW RISK (<35%)")
-
-with col3:
-    est_ltv = monthly_charges * 24
-    st.metric("Estimated 2-Year LTV Risk", f"${est_ltv:,.2f} CAD")
-
-st.markdown("---")
-st.subheader("📋 Recommended Automated Retention Playbook")
-
-if churn_prob > 0.70:
-    st.markdown("""
-    - 🔴 **Action:** Route immediately to Senior Retention Specialist.
-    - 🎁 **Incentive:** Offer **10% monthly discount** for migrating to a 12-month contract.
-    - 🛠️ **Service:** Bundle **3 months of free 24/7 Tech Support**.
-    """)
-elif churn_prob > 0.35:
-    st.markdown("""
-    - 🟡 **Action:** Automated mobile app / email retention nudge.
-    - 🎁 **Incentive:** Offer **$10 bill credit** for switching payment method to automatic Bank Transfer or Credit Card.
-    """)
+extras = ["OnlineSecurity", "OnlineBackup", "DeviceProtection", "TechSupport", "StreamingTV", "StreamingMovies"]
+if customer["InternetService"] == "No":
+    for name in extras:
+        customer[name] = "No internet service"
 else:
-    st.markdown("""
-    - 🟢 **Action:** Maintain standard customer success monitoring.
-    - 📈 **Upsell:** Offer complementary add-on trial (Online Security / Device Protection).
-    """)
+    for name in extras:
+        customer[name] = "No"
+    customer["TechSupport"] = side.selectbox("Tech support", ["No", "Yes"])
+
+score = model.predict_proba(customer.to_frame().T)[0, 1]
+st.metric("Risk score", f"{score * 100:.0f} out of 100")
+if score >= 0.5:
+    st.warning("The model expects this customer to leave.")
+else:
+    st.success("The model expects this customer to stay.")
+st.caption(
+    "Use the score to rank customers. It is not an exact chance of leaving, because the model was "
+    "trained to give customers who leave extra weight."
+)
